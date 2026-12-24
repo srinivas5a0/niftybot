@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"niftybot/internal/broker"
+	"niftybot/internal/market"
 	"os"
 	"path/filepath"
 	"sort"
@@ -51,15 +53,15 @@ func parseTime(v interface{}) (int64, bool) {
 }
 
 // parseCandles accepts rows as arrays [time,o,h,l,c,v] or as objects.
-func parseCandles(v interface{}) []Candle {
-	var out []Candle
+func parseCandles(v interface{}) []market.Candle {
+	var out []market.Candle
 	var find func(interface{})
 	find = func(x interface{}) {
 		switch t := x.(type) {
 		case []interface{}:
 			if len(t) >= 6 {
 				if ts, ok := parseTime(t[0]); ok {
-					out = append(out, Candle{ts, num(t[1]), num(t[2]), num(t[3]), num(t[4]), num(t[5])})
+					out = append(out, market.Candle{ts, broker.Num(t[1]), broker.Num(t[2]), broker.Num(t[3]), broker.Num(t[4]), broker.Num(t[5])})
 					return
 				}
 			}
@@ -68,8 +70,8 @@ func parseCandles(v interface{}) []Candle {
 			}
 		case map[string]interface{}:
 			for _, k := range []string{"date", "timestamp", "time"} {
-				if ts, ok := parseTime(t[k]); ok && num(t["close"]) > 0 {
-					out = append(out, Candle{ts, num(t["open"]), num(t["high"]), num(t["low"]), num(t["close"]), num(t["volume"])})
+				if ts, ok := parseTime(t[k]); ok && broker.Num(t["close"]) > 0 {
+					out = append(out, market.Candle{ts, broker.Num(t["open"]), broker.Num(t["high"]), broker.Num(t["low"]), broker.Num(t["close"]), broker.Num(t["volume"])})
 					return
 				}
 			}
@@ -83,10 +85,10 @@ func parseCandles(v interface{}) []Candle {
 	return out
 }
 
-func fetch(token string, from, to time.Time) ([]Candle, error) {
+func fetch(token string, from, to time.Time) ([]market.Candle, error) {
 	time.Sleep(350 * time.Millisecond) // historical limit is about 3 requests/sec
 	const f = "2006-01-02 15:04:05"
-	v, err := kite("historical", "candles", "--instrument-token", token, "--interval", intervals[*candleFlag],
+	v, err := client.Run("historical", "candles", "--instrument-token", token, "--interval", intervals[*candleFlag],
 		"--from", from.In(ist).Format(f), "--to", to.In(ist).Format(f))
 	if err != nil {
 		return nil, err
@@ -94,7 +96,7 @@ func fetch(token string, from, to time.Time) ([]Candle, error) {
 	return parseCandles(v), nil
 }
 
-func readCache(path string) []Candle {
+func readCache(path string) []market.Candle {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil
@@ -104,18 +106,18 @@ func readCache(path string) []Candle {
 	if err != nil {
 		return nil // damaged file: download again
 	}
-	var out []Candle
+	var out []market.Candle
 	for _, r := range rows {
 		if len(r) != 6 {
 			return nil
 		}
 		t, _ := strconv.ParseInt(r[0], 10, 64)
-		out = append(out, Candle{t, num(r[1]), num(r[2]), num(r[3]), num(r[4]), num(r[5])})
+		out = append(out, market.Candle{t, broker.Num(r[1]), broker.Num(r[2]), broker.Num(r[3]), broker.Num(r[4]), broker.Num(r[5])})
 	}
 	return out
 }
 
-func writeCache(path string, c []Candle) error {
+func writeCache(path string, c []market.Candle) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return err
 	}
@@ -140,7 +142,7 @@ func writeCache(path string, c []Candle) error {
 }
 
 // history returns completed candles, fetching only what the cache is missing.
-func history(sym, token string, now time.Time) ([]Candle, error) {
+func history(sym, token string, now time.Time) ([]market.Candle, error) {
 	path := filepath.Join("data", intervals[*candleFlag], sym+".csv")
 	cached := readCache(path)
 	full := now.AddDate(0, 0, -15)
@@ -206,33 +208,33 @@ func preload(symbols []string, tokens map[string]string) map[string]*State {
 }
 
 // seed builds the starting state, including the last clear regime.
-func seed(c []Candle) *State {
+func seed(c []market.Candle) *State {
 	if len(c) > keep {
 		c = c[len(c)-keep:]
 	}
 	s := &State{candles: c}
 	for n := len(c); n >= 35 && n > len(c)-75 && s.regime == 0; n-- {
-		s.regime = regime(c[:n])
+		s.regime = market.Regime(c[:n])
 	}
 	return s
 }
 
 // trendAgrees checks the 15-minute SuperTrend, using completed 15m candles only.
-func trendAgrees(c []Candle, dir int) bool {
+func trendAgrees(c []market.Candle, dir int) bool {
 	if candleSecs >= htfSecs {
 		return true
 	}
-	var h []Candle
+	var h []market.Candle
 	for _, k := range c {
 		b := k.T / htfSecs * htfSecs
 		if n := len(h); n > 0 && h[n-1].T == b {
 			h[n-1].H, h[n-1].L, h[n-1].C = math.Max(h[n-1].H, k.H), math.Min(h[n-1].L, k.L), k.C
 		} else {
-			h = append(h, Candle{b, k.O, k.H, k.L, k.C, 0})
+			h = append(h, market.Candle{b, k.O, k.H, k.L, k.C, 0})
 		}
 	}
 	if n := len(h); n > 0 && c[len(c)-1].T+candleSecs < h[n-1].T+htfSecs {
 		h = h[:n-1]
 	}
-	return len(h) >= 35 && superTrendUp(h, 10, 3) == (dir > 0)
+	return len(h) >= 35 && market.SuperTrendUp(h, 10, 3) == (dir > 0)
 }
