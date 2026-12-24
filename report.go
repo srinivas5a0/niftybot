@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"niftybot/internal/broker"
 	"os"
 	"strings"
 	"time"
@@ -66,7 +67,7 @@ func checkFlat() {
 	if !*live {
 		return
 	}
-	v, err := kite("portfolio", "positions")
+	v, err := client.Run("portfolio", "positions")
 	if err != nil {
 		log.Printf("!!! could not verify positions: %v. CHECK KITE NOW.", err)
 		return
@@ -81,13 +82,13 @@ func checkFlat() {
 	for s := range positions {
 		mine[s] = true
 	}
-	walk(v, "", func(_ string, m map[string]interface{}) {
+	broker.Walk(v, "", func(_ string, m map[string]interface{}) {
 		net, _ := m["net"].([]interface{})
 		for _, x := range net {
 			p, _ := x.(map[string]interface{})
 			s, _ := p["tradingsymbol"].(string)
-			if mine[s] && p["product"] == "MIS" && num(p["quantity"]) != 0 {
-				log.Printf("!!! STILL OPEN: %s qty=%.0f", s, num(p["quantity"]))
+			if mine[s] && p["product"] == "MIS" && broker.Num(p["quantity"]) != 0 {
+				log.Printf("!!! STILL OPEN: %s qty=%.0f", s, broker.Num(p["quantity"]))
 			}
 		}
 	})

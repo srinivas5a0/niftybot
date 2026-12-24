@@ -1,4 +1,5 @@
-package main
+// Package market holds candles and indicators.
+package market
 
 import "math"
 
@@ -17,8 +18,8 @@ func ema(v []float64, n int) []float64 {
 	return out
 }
 
-// macdHist is MACD(12,26,9) line minus signal line, for the latest candle.
-func macdHist(cl []float64) float64 {
+// MACDHist is MACD(12,26,9) line minus signal line, for the latest candle.
+func MACDHist(cl []float64) float64 {
 	fast, slow := ema(cl, 12), ema(cl, 26)
 	line := make([]float64, len(cl))
 	for i := range cl {
@@ -28,8 +29,8 @@ func macdHist(cl []float64) float64 {
 	return line[len(line)-1] - sig[len(sig)-1]
 }
 
-// rsi uses Wilder smoothing.
-func rsi(cl []float64, n int) float64 {
+// RSI uses Wilder smoothing.
+func RSI(cl []float64, n int) float64 {
 	var up, down float64
 	for i := 1; i < len(cl); i++ {
 		d := cl[i] - cl[i-1]
@@ -48,7 +49,7 @@ func rsi(cl []float64, n int) float64 {
 	return 100 * up / (up + down)
 }
 
-func bollinger(cl []float64, n int, mult float64) (lower, mid, upper float64) {
+func Bollinger(cl []float64, n int, mult float64) (lower, mid, upper float64) {
 	w := cl[len(cl)-n:]
 	for _, x := range w {
 		mid += x / float64(n)
@@ -61,8 +62,8 @@ func bollinger(cl []float64, n int, mult float64) (lower, mid, upper float64) {
 	return mid - mult*sd, mid, mid + mult*sd
 }
 
-// superTrendUp reports whether SuperTrend(n, mult) is in an uptrend.
-func superTrendUp(c []Candle, n int, mult float64) bool {
+// SuperTrendUp reports whether SuperTrend(n, mult) is in an uptrend.
+func SuperTrendUp(c []Candle, n int, mult float64) bool {
 	var atr, fu, fl float64
 	up := true
 	for i := 1; i < len(c); i++ {
@@ -92,15 +93,15 @@ func superTrendUp(c []Candle, n int, mult float64) bool {
 	return up
 }
 
-// regime returns +1 (bullish), -1 (bearish) or 0 (mixed).
-func regime(c []Candle) int {
+// Regime returns +1 (bullish), -1 (bearish) or 0 (mixed).
+func Regime(c []Candle) int {
 	cl := make([]float64, len(c))
 	for i := range c {
 		cl[i] = c[i].C
 	}
-	up := superTrendUp(c, 10, 3)
-	hist, r, last := macdHist(cl), rsi(cl, 14), cl[len(cl)-1]
-	lower, mid, upper := bollinger(cl, 20, 2)
+	up := SuperTrendUp(c, 10, 3)
+	hist, r, last := MACDHist(cl), RSI(cl, 14), cl[len(cl)-1]
+	lower, mid, upper := Bollinger(cl, 20, 2)
 	// Bollinger: must be on the right side of the mid band but not already stretched past the outer band.
 	switch {
 	case up && hist > 0 && r > 50 && r < 70 && last > mid && last <= upper:
@@ -109,4 +110,13 @@ func regime(c []Candle) int {
 		return -1
 	}
 	return 0
+}
+
+// ATR is the 14-candle average true range.
+func ATR(c []Candle) float64 {
+	var sum float64
+	for i := len(c) - 14; i < len(c); i++ {
+		sum += math.Max(c[i].H-c[i].L, math.Max(math.Abs(c[i].H-c[i-1].C), math.Abs(c[i].L-c[i-1].C)))
+	}
+	return sum / 14
 }
